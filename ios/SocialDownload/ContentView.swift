@@ -3,7 +3,7 @@ import UIKit
 
 struct ContentView: View {
     @State private var isDownloading = false
-    @State private var isUpdatingEngine = false
+    @State private var isCheckingUpdate = false
     @State private var updateAvailable = false
     @State private var pulse = false
 
@@ -18,15 +18,10 @@ struct ContentView: View {
     @State private var showManualAlert = false
     @State private var manualURL = ""
 
-    // Server settings sheet
-    @State private var showSettings = false
-    @State private var serverInput = SharedConfig.serverBaseURL
-
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Subtle ambient glow behind the BlackHole circle
             RadialGradient(
                 colors: [
                     (isDownloading ? Color.blue : Color.indigo).opacity(0.28),
@@ -39,19 +34,9 @@ struct ContentView: View {
             .ignoresSafeArea()
 
             VStack {
-                // Top bar: Server settings (left) & Engine update icon (right)
+                // Top bar: Title & Update icon
                 HStack {
-                    Button {
-                        serverInput = SharedConfig.serverBaseURL
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 42, height: 42)
-                            .background(.white.opacity(0.08), in: Circle())
-                    }
-                    .accessibilityLabel("Sunucu Ayarları")
+                    Color.clear.frame(width: 42, height: 42)
 
                     Spacer()
 
@@ -62,23 +47,23 @@ struct ContentView: View {
                     Spacer()
 
                     Button {
-                        Task { await handleEngineUpdate() }
+                        Task { await handleUpdateTap() }
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 18, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.85))
-                                .rotationEffect(.degrees(isUpdatingEngine ? 360 : 0))
+                                .rotationEffect(.degrees(isCheckingUpdate ? 360 : 0))
                                 .animation(
-                                    isUpdatingEngine
+                                    isCheckingUpdate
                                         ? .linear(duration: 0.9).repeatForever(autoreverses: false)
                                         : .default,
-                                    value: isUpdatingEngine
+                                    value: isCheckingUpdate
                                 )
                                 .frame(width: 42, height: 42)
                                 .background(.white.opacity(0.08), in: Circle())
 
-                            if updateAvailable && !isUpdatingEngine {
+                            if updateAvailable && !isCheckingUpdate {
                                 Circle()
                                     .fill(Color.orange)
                                     .frame(width: 10, height: 10)
@@ -86,8 +71,8 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .disabled(isUpdatingEngine)
-                    .accessibilityLabel("Motoru Güncelle")
+                    .disabled(isCheckingUpdate)
+                    .accessibilityLabel("Güncelleme Kontrolü")
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 12)
@@ -99,7 +84,6 @@ struct ContentView: View {
                     handleCenterTap()
                 } label: {
                     ZStack {
-                        // Outer breathing ring
                         Circle()
                             .stroke(
                                 LinearGradient(
@@ -113,7 +97,6 @@ struct ContentView: View {
                             .scaleEffect(pulse ? 1.07 : 0.96)
                             .opacity(pulse ? 0.9 : 0.45)
 
-                        // Inner BlackHole core
                         Circle()
                             .fill(
                                 RadialGradient(
@@ -155,7 +138,6 @@ struct ContentView: View {
 
                 Spacer()
 
-                // Bottom feedback pill
                 if let msg = statusMessage {
                     Text(msg)
                         .font(.system(size: 14, weight: .medium))
@@ -182,9 +164,7 @@ struct ContentView: View {
             withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
                 pulse = true
             }
-            Task { await checkEngineQuietly() }
         }
-        // Alert when clipboard has a URL
         .alert("Bağlantıyı Yapıştır", isPresented: $showPasteAlert) {
             Button("Yapıştır ve İndir") {
                 Task { await startDownload(url: detectedURL) }
@@ -193,7 +173,6 @@ struct ContentView: View {
         } message: {
             Text(detectedURL)
         }
-        // Alert when clipboard has no URL
         .alert("Bağlantı Gir", isPresented: $showManualAlert) {
             TextField("https://...", text: $manualURL)
                 .textInputAutocapitalization(.never)
@@ -204,39 +183,6 @@ struct ContentView: View {
             Button("İptal", role: .cancel) {}
         } message: {
             Text("Panoda geçerli bir bağlantı bulunamadı. Bağlantıyı buraya yapıştırabilirsiniz.")
-        }
-        // Server URL settings sheet
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                Form {
-                    Section("Backend Sunucu Adresi") {
-                        TextField("http://192.168.1.XX:8000", text: $serverInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                    }
-                    Section {
-                        Text("Bilgisayarınızdaki start_lan.bat dosyasını çalıştırıp ekranda yazan IP adresini buraya girin.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .navigationTitle("Ayarlar")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Vazgeç") { showSettings = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Kaydet") {
-                            SharedConfig.serverBaseURL = serverInput
-                            showSettings = false
-                            Task { await checkEngineQuietly() }
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.medium])
         }
     }
 
@@ -271,22 +217,13 @@ struct ContentView: View {
         }
     }
 
-    private func checkEngineQuietly() async {
-        do {
-            let res = try await DownloaderService.shared.checkEngineStatus()
-            updateAvailable = res.update_available
-        } catch {
-            // Silent on startup
-        }
-    }
-
-    private func handleEngineUpdate() async {
-        isUpdatingEngine = true
-        defer { isUpdatingEngine = false }
+    private func handleUpdateTap() async {
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
 
         do {
-            let res = try await DownloaderService.shared.updateEngine()
-            updateAvailable = false
+            let res = try await DownloaderService.shared.checkForUpdates()
+            updateAvailable = !res.isLatest
             withAnimation {
                 statusIsError = false
                 statusMessage = res.message
@@ -294,7 +231,7 @@ struct ContentView: View {
         } catch {
             withAnimation {
                 statusIsError = true
-                statusMessage = "Güncellenemedi: \(error.localizedDescription)"
+                statusMessage = "Güncelleme kontrol edilemedi."
             }
         }
     }
