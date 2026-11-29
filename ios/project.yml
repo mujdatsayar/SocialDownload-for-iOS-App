@@ -14,6 +14,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.socialdownload.app
         INFOPLIST_FILE: SocialDownload/Info.plist
         CODE_SIGN_ENTITLEMENTS: SocialDownload/SocialDownload.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
     dependencies:
       - target: SocialDownloadShare

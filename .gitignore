@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
+*.ipa
 ios/build/
 ios/*.xcodeproj/
 .DS_Store
