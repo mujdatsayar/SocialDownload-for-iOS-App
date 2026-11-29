@@ -1,0 +1,34 @@
+name: SocialDownload
+options:
+  bundleIdPrefix: com.socialdownload
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SocialDownload:
+    type: application
+    platform: iOS
+    sources:
+      - path: SocialDownload
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.socialdownload.app
+        INFOPLIST_FILE: SocialDownload/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SocialDownload/SocialDownload.entitlements
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: SocialDownloadShare
+
+  SocialDownloadShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SocialDownloadShare
+      - path: SocialDownload/SharedConfig.swift
+      - path: SocialDownload/DownloaderService.swift
+      - path: SocialDownload/PhotoLibrarySaver.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.socialdownload.app.share
+        INFOPLIST_FILE: SocialDownloadShare/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SocialDownloadShare/SocialDownloadShare.entitlements
+        SWIFT_VERSION: "5.0"
