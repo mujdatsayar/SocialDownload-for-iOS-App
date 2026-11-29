@@ -1,34 +1,60 @@
-# SocialDownload (iOS + Backend)
+# SocialDownload for iOS
 
-BlackHole tarzı minimalist yuvarlak arayüze ve **iOS Paylaşım Menüsü (Share Extension)** desteğine sahip sosyal medya indirici projesi.
+A minimalist, standalone **SwiftUI** iOS media downloader inspired by BlackHole's single-tap circular interface — with built-in **iOS Share Extension** support and **zero PC or external server dependency**.
 
-## Özellikler
-- **BlackHole Tarzı Ana Ekran:** Ortadaki büyük yuvarlak butona dokunulduğunda panodaki bağlantıyı algılar, "Yapıştır ve İndir" uyarısı çıkarır ve onaylandığı anda doğrudan **Galeri'ye (Fotoğraflar)** indirir.
-- **Paylaşım Menüsü (Share Extension):** Instagram, TikTok, X, YouTube veya Safari'de "Paylaş" butonuna basıp listeden **SocialDownload** seçildiğinde uygulamayı açmadan videoyu indirip Galeri'ye kaydeder.
-- **Tek Tıkla Motor Güncelleme:** Sağ üstteki güncelleme ikonu sunucudaki `yt-dlp` paketinin güncel olup olmadığını kontrol eder, gerekiyorsa günceller ve kullanıcıya sonuç bildirimi gösterir.
+---
 
-## 1. Backend Sunucusunu Başlatma (Windows / PC)
-1. `server\start_lan.bat` dosyasına çift tıklayın.
-2. Ekranda yazan yerel IP adresini not alın (ör. `http://192.168.1.45:8000`).
+## Features
 
-## 2. iOS Uygulamasını Derleme (GitHub Actions veya Mac)
+- **BlackHole-Style Minimal UI:** Tap the glowing center circle to detect the URL in your clipboard, confirm with a single tap, and save directly to your **iOS Photos** library.
+- **iOS Share Extension (`SocialDownloadShare`):** Share any post or video from Instagram, TikTok, X (Twitter), YouTube, Reddit, or Safari and select **SocialDownload** from the iOS Share Sheet to download directly to Photos without opening the main app.
+- **100% On-Device Standalone Extraction:** Runs natively on iOS using `URLSession` — no Mac/PC server, local port, or third-party shortcut required.
+- **Supported Platforms:**
+  - **TikTok** (no watermark HD/SD)
+  - **Instagram** (Reels, Posts, Videos, Photos & `/share/` shortlinks)
+  - **X / Twitter** (Videos & Photos, including `t.co` links)
+  - **YouTube** (Direct MP4 stream via Android Innertube client)
+  - **Reddit** (Direct MP4 via post JSON)
+  - **General Web Pages** (`og:video`, `<video>`, and direct `.mp4` fallback)
+- **Built-in Update Checker:** Tap the top-right refresh icon to check `version.json` on GitHub and receive instant feedback on whether a newer extractor release is available.
 
-### Yöntem A: Windows'tan GitHub Actions ile `.ipa` Alma (Mac Gerekmez)
-1. `SocialDownload` klasörünü GitHub'da yeni (tercihen Private) bir repoya yükleyin.
-2. Repo sayfasında **Actions** sekmesine girin → **Build iOS IPA** iş akışı otomatik çalışacaktır (veya **Run workflow** ile başlatın).
-3. İşlem bitince en alttaki **Artifacts** bölümünden `SocialDownload-unsigned-ipa` (`SocialDownload-unsigned.ipa`) dosyasını indirin.
-4. Windows'ta **Sideloadly** veya **AltStore / SideStore** ile kendi Apple ID'nizi girerek `.ipa` dosyasını iPhone'unuza yükleyin.
+---
 
-### Yöntem B: Mac / Xcode ile Doğrudan Yükleme
+## Installation (IPA)
 
-1. `ios` klasörünü Mac'e kopyalayın.
-2. Terminalde XcodeGen ile `.xcodeproj` oluşturun:
-   ```bash
-   brew install xcodegen
-   cd ios
-   xcodegen generate
-   open SocialDownload.xcodeproj
-   ```
-3. Xcode'da `SocialDownload` ve `SocialDownloadShare` hedeflerinin **Signing & Capabilities** sekmesinden kendi Apple ID / Team'inizi seçin (Bundle ID'leri benzersiz yapmanız gerekebilir, ör. `com.adiniz.socialdownload`).
-4. iPhone'unuzu bağlayıp **Run (⌘R)** ile yükleyin.
-5. Uygulama açılınca sol üstteki Ayarlar ikonundan sunucu IP adresinizi (`http://192.168.1.45:8000`) kaydedin.
+Pre-built unsigned `.ipa` artifacts are automatically generated on every push via **GitHub Actions** (`macos-latest` + XcodeGen + `xcodebuild`).
+
+1. Go to the **Actions** tab → open the latest **Build iOS IPA** run.
+2. Download the **`SocialDownload-unsigned-ipa`** artifact.
+3. Sideload `SocialDownload-unsigned.ipa` onto your iPhone using **Sideloadly**, **AltStore**, or **SideStore**.
+4. On iOS, trust your Apple ID profile under **Settings → General → VPN & Device Management**.
+
+### Building Locally on macOS
+```bash
+brew install xcodegen
+cd ios
+xcodegen generate
+open SocialDownload.xcodeproj
+```
+Select your Apple ID / Development Team under **Signing & Capabilities** for both `SocialDownload` and `SocialDownloadShare` targets, then run on your device (`⌘R`).
+
+---
+
+## Project Structure
+
+```text
+SocialDownload/
+├── .github/workflows/
+│   └── build-ipa.yml              # Automated unsigned IPA build on macOS
+├── ios/
+│   ├── project.yml                # XcodeGen project specification
+│   ├── SocialDownload/            # Main SwiftUI app (BlackHole UI + Extractors)
+│   │   ├── Assets.xcassets/       # 1024x1024 BlackHole AppIcon
+│   │   ├── ContentView.swift
+│   │   ├── DownloaderService.swift
+│   │   ├── PhotoLibrarySaver.swift
+│   │   └── SharedConfig.swift
+│   └── SocialDownloadShare/       # iOS Share Sheet Extension
+│       └── ShareViewController.swift
+└── version.json                   # Remote version manifest for in-app update check
+```
