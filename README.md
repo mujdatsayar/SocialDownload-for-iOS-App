@@ -1,4 +1,4 @@
-# SocialDownload for iOS
+# SocialDownload for iOS App
 
 A minimalist, standalone **SwiftUI** iOS media downloader inspired by BlackHole's single-tap circular interface — with built-in **iOS Share Extension** support and **zero PC or external server dependency**.
 
