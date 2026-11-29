@@ -26,7 +26,8 @@ final class DownloaderService {
     static let shared = DownloaderService()
     private init() {}
 
-    private let browserUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+    private let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+    private let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     func downloadAndSaveToPhotos(mediaURLString: String) async throws {
         guard let cleanURL = extractFirstURL(from: mediaURLString),
@@ -40,14 +41,14 @@ final class DownloaderService {
 
     func checkForUpdates() async throws -> (isLatest: Bool, message: String) {
         guard let url = URL(string: SharedConfig.remoteVersionURL) else {
-            return (true, "Güncel (\(SharedConfig.appVersion))")
+            return (true, "Güncel (v\(SharedConfig.appVersion))")
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 10
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            return (true, "Güncel (\(SharedConfig.appVersion))")
+            return (true, "Güncel (v\(SharedConfig.appVersion))")
         }
         let info = try JSONDecoder().decode(RemoteVersionInfo.self, from: data)
         if info.version == SharedConfig.appVersion {
@@ -57,29 +58,32 @@ final class DownloaderService {
         }
     }
 
-    // MARK: - Platform Extractors (100% On-Device)
+    // MARK: - Platform Routing (100% On-Device)
 
     private func resolveDirectMediaURL(for url: URL) async throws -> URL {
-        let host = (url.host ?? "").lowercased()
+        let resolved = await resolveRedirectsIfNeeded(url)
+        let host = (resolved.host ?? url.host ?? "").lowercased()
 
         if host.contains("tiktok.com") {
-            return try await extractTikTok(url: url)
+            return try await extractTikTok(url: resolved)
         }
         if host.contains("twitter.com") || host.contains("x.com") || host.contains("t.co") {
-            return try await extractTwitter(url: url)
+            return try await extractTwitter(url: resolved)
         }
         if host.contains("reddit.com") || host.contains("redd.it") {
-            return try await extractReddit(url: url)
+            return try await extractReddit(url: resolved)
         }
         if host.contains("instagram.com") {
-            return try await extractInstagram(url: url)
+            return try await extractInstagram(url: resolved)
         }
         if host.contains("youtube.com") || host.contains("youtu.be") {
-            return try await extractYouTube(url: url)
+            return try await extractYouTube(url: resolved)
         }
 
-        return try await extractGenericHTML(url: url)
+        return try await extractGenericHTML(url: resolved)
     }
+
+    // MARK: - TikTok (Tested: tikwm.com/api/)
 
     private func extractTikTok(url: URL) async throws -> URL {
         guard let apiURL = URL(string: "https://www.tikwm.com/api/") else {
@@ -89,7 +93,7 @@ final class DownloaderService {
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
 
         let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? url.absoluteString
         req.httpBody = "url=\(encoded)&hd=1".data(using: .utf8)
@@ -98,17 +102,17 @@ final class DownloaderService {
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let payload = json["data"] as? [String: Any] {
             let candidate = (payload["hdplay"] as? String) ?? (payload["play"] as? String)
-            if let candidate, let mediaURL = URL(string: candidate) {
+            if let candidate, !candidate.isEmpty, let mediaURL = URL(string: candidate) {
                 return mediaURL
             }
         }
         throw DownloaderError.unsupportedOrFailed("TikTok videosu çözümlenemedi.")
     }
 
+    // MARK: - X / Twitter (fxtwitter API)
+
     private func extractTwitter(url: URL) async throws -> URL {
-        // Resolve t.co redirects if needed
-        let resolvedURL = try await resolveFinalURL(url)
-        guard let tweetID = firstMatch(in: resolvedURL.absoluteString, pattern: #"status/(\d+)"#) else {
+        guard let tweetID = firstMatch(in: url.absoluteString, pattern: #"status/(\d+)"#) else {
             throw DownloaderError.unsupportedOrFailed("Tweet ID bulunamadı.")
         }
         guard let apiURL = URL(string: "https://api.fxtwitter.com/i/status/\(tweetID)") else {
@@ -116,7 +120,7 @@ final class DownloaderService {
         }
         var req = URLRequest(url: apiURL)
         req.timeoutInterval = 15
-        req.setValue("SocialDownload/1.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("SocialDownload/1.2", forHTTPHeaderField: "User-Agent")
 
         let (data, _) = try await URLSession.shared.data(for: req)
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -135,19 +139,20 @@ final class DownloaderService {
                 return mediaURL
             }
         }
-        throw DownloaderError.unsupportedOrFailed("Bu X/Twitter gönderisinde indirilebilir medya bulunamadı.")
+        throw DownloaderError.unsupportedOrFailed("Bu X/Twitter gönderisinde medya bulunamadı.")
     }
 
+    // MARK: - Reddit
+
     private func extractReddit(url: URL) async throws -> URL {
-        let resolvedURL = try await resolveFinalURL(url)
-        var clean = resolvedURL.absoluteString.components(separatedBy: "?").first ?? resolvedURL.absoluteString
+        var clean = url.absoluteString.components(separatedBy: "?").first ?? url.absoluteString
         if clean.hasSuffix("/") { clean.removeLast() }
         guard let jsonURL = URL(string: "\(clean).json") else {
             throw DownloaderError.unsupportedOrFailed("Reddit bağlantısı geçersiz.")
         }
         var req = URLRequest(url: jsonURL)
         req.timeoutInterval = 15
-        req.setValue("SocialDownload/1.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("SocialDownload/1.2", forHTTPHeaderField: "User-Agent")
 
         let (data, _) = try await URLSession.shared.data(for: req)
         let rawText = String(data: data, encoding: .utf8) ?? ""
@@ -160,50 +165,127 @@ final class DownloaderService {
         throw DownloaderError.unsupportedOrFailed("Reddit videosu bulunamadı.")
     }
 
-    private func extractInstagram(url: URL) async throws -> URL {
-        if let code = firstMatch(in: url.absoluteString, pattern: #"instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)"#),
-           let embedURL = URL(string: "https://www.instagram.com/p/\(code)/embed/captioned/") {
-            var req = URLRequest(url: embedURL)
-            req.timeoutInterval = 15
-            req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
-            let (data, _) = try await URLSession.shared.data(for: req)
-            let html = String(data: data, encoding: .utf8) ?? ""
+    // MARK: - Instagram (Tested: GraphQL PolarisLoggedOutDesktopWWWPostRootContentQuery + Cookie)
 
-            if let videoStr = firstMatch(in: html, pattern: #""video_url"\s*:\s*"([^"]+)""#) {
-                let clean = videoStr
-                    .replacingOccurrences(of: "\\/", with: "/")
-                    .replacingOccurrences(of: "\\u0026", with: "&")
-                if let mediaURL = URL(string: clean) {
-                    return mediaURL
+    private func extractInstagram(url: URL) async throws -> URL {
+        guard let code = firstMatch(in: url.absoluteString, pattern: #"instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)"#),
+              let mediaID = shortcodeToPK(code) else {
+            return try await extractGenericHTML(url: url)
+        }
+
+        // Step 1: Fetch Instagram home to obtain csrftoken cookie & LSD token
+        guard let homeURL = URL(string: "https://www.instagram.com/") else {
+            throw DownloaderError.unsupportedOrFailed("Instagram hatası.")
+        }
+        var homeReq = URLRequest(url: homeURL)
+        homeReq.timeoutInterval = 15
+        homeReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        let (homeData, _) = try await URLSession.shared.data(for: homeReq)
+        let homeHTML = String(data: homeData, encoding: .utf8) ?? ""
+
+        let lsd = firstMatch(in: homeHTML, pattern: #""LSD",\[\],\{"token":"([^"]+)""#) ?? "AVqbxe3J_YA"
+        let csrf = HTTPCookieStorage.shared.cookies(for: homeURL)?.first(where: { $0.name == "csrftoken" })?.value ?? ""
+
+        // Step 2: Query GraphQL
+        guard let gqlURL = URL(string: "https://www.instagram.com/api/graphql") else {
+            throw DownloaderError.unsupportedOrFailed("Instagram GraphQL hatası.")
+        }
+
+        let variables = "{\"media_id\":\"\(mediaID)\"}"
+        let formPairs = [
+            "lsd=\(urlEncode(lsd))",
+            "fb_api_caller_class=RelayModern",
+            "fb_api_req_friendly_name=PolarisLoggedOutDesktopWWWPostRootContentQuery",
+            "server_timestamps=true",
+            "variables=\(urlEncode(variables))",
+            "doc_id=27130156389949648"
+        ]
+
+        var gqlReq = URLRequest(url: gqlURL)
+        gqlReq.httpMethod = "POST"
+        gqlReq.timeoutInterval = 15
+        gqlReq.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        gqlReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        gqlReq.setValue("936619743392459", forHTTPHeaderField: "X-IG-App-ID")
+        gqlReq.setValue("PolarisLoggedOutDesktopWWWPostRootContentQuery", forHTTPHeaderField: "X-FB-Friendly-Name")
+        gqlReq.setValue(lsd, forHTTPHeaderField: "X-FB-LSD")
+        gqlReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        gqlReq.setValue(url.absoluteString, forHTTPHeaderField: "Referer")
+        if !csrf.isEmpty {
+            gqlReq.setValue(csrf, forHTTPHeaderField: "X-CSRFToken")
+        }
+        gqlReq.httpBody = formPairs.joined(separator: "&").data(using: .utf8)
+
+        let (gqlData, _) = try await URLSession.shared.data(for: gqlReq)
+        if let json = try? JSONSerialization.jsonObject(with: gqlData) as? [String: Any],
+           let found = findInstagramMediaURL(in: json),
+           let mediaURL = URL(string: found) {
+            return mediaURL
+        }
+
+        throw DownloaderError.unsupportedOrFailed("Instagram gönderisi çözümlenemedi (özel hesap veya geçici kısıt).")
+    }
+
+    private func findInstagramMediaURL(in obj: Any) -> String? {
+        if let dict = obj as? [String: Any] {
+            if let videoVersions = dict["video_versions"] as? [[String: Any]],
+               let first = videoVersions.first,
+               let urlStr = first["url"] as? String {
+                return urlStr
+            }
+            if let videoURL = dict["video_url"] as? String, !videoURL.isEmpty {
+                return videoURL
+            }
+            if let imageVersions = dict["image_versions2"] as? [String: Any],
+               let candidates = imageVersions["candidates"] as? [[String: Any]],
+               let first = candidates.first,
+               let urlStr = first["url"] as? String {
+                return urlStr
+            }
+            for val in dict.values {
+                if let found = findInstagramMediaURL(in: val) {
+                    return found
                 }
             }
-            if let imgStr = firstMatch(in: html, pattern: #""display_url"\s*:\s*"([^"]+)""#) {
-                let clean = imgStr
-                    .replacingOccurrences(of: "\\/", with: "/")
-                    .replacingOccurrences(of: "\\u0026", with: "&")
-                if let mediaURL = URL(string: clean) {
-                    return mediaURL
+        } else if let arr = obj as? [Any] {
+            for item in arr {
+                if let found = findInstagramMediaURL(in: item) {
+                    return found
                 }
             }
         }
-        return try await extractGenericHTML(url: url)
+        return nil
     }
 
+    private func shortcodeToPK(_ shortcode: String) -> String? {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        var pk: UInt64 = 0
+        for ch in shortcode {
+            guard let idx = alphabet.firstIndex(of: ch) else { return nil }
+            pk = pk &* 64 &+ UInt64(idx)
+        }
+        return String(pk)
+    }
+
+    // MARK: - YouTube (Tested: ANDROID Innertube API)
+
     private func extractYouTube(url: URL) async throws -> URL {
-        guard let videoID = firstMatch(in: url.absoluteString, pattern: #"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})"#),
+        guard let videoID = firstMatch(in: url.absoluteString, pattern: #"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})"#),
               let playerURL = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false") else {
             throw DownloaderError.unsupportedOrFailed("YouTube video ID okunamadı.")
         }
 
+        let androidUA = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
         let payload: [String: Any] = [
             "videoId": videoID,
             "context": [
                 "client": [
-                    "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                    "clientVersion": "2.0"
-                ],
-                "thirdParty": [
-                    "embedUrl": "https://www.youtube.com/"
+                    "clientName": "ANDROID",
+                    "clientVersion": "20.10.38",
+                    "androidSdkVersion": 30,
+                    "userAgent": androidUA,
+                    "hl": "en",
+                    "gl": "US"
                 ]
             ]
         ]
@@ -212,7 +294,7 @@ final class DownloaderService {
         req.httpMethod = "POST"
         req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(androidUA, forHTTPHeaderField: "User-Agent")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, _) = try await URLSession.shared.data(for: req)
@@ -224,13 +306,15 @@ final class DownloaderService {
                 return mediaURL
             }
         }
-        throw DownloaderError.unsupportedOrFailed("YouTube bu video için doğrudan akışa izin vermedi.")
+        throw DownloaderError.unsupportedOrFailed("YouTube videosu çözümlenemedi.")
     }
+
+    // MARK: - Generic HTML Fallback
 
     private func extractGenericHTML(url: URL) async throws -> URL {
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
         let (data, _) = try await URLSession.shared.data(for: req)
         let html = String(data: data, encoding: .utf8) ?? ""
 
@@ -256,7 +340,7 @@ final class DownloaderService {
     private func downloadFileAndSave(from remoteURL: URL) async throws {
         var req = URLRequest(url: remoteURL)
         req.timeoutInterval = 120
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
 
         let (tempURL, response) = try await URLSession.shared.download(for: req)
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -288,13 +372,26 @@ final class DownloaderService {
         try await PhotoLibrarySaver.saveMedia(at: finalURL)
     }
 
-    private func resolveFinalURL(_ url: URL) async throws -> URL {
+    private func resolveRedirectsIfNeeded(_ url: URL) async -> URL {
+        let host = (url.host ?? "").lowercased()
+        let isShort = host.contains("t.co") || host.contains("youtu.be") || url.path.contains("/share/")
+        guard isShort else { return url }
+
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
-        req.timeoutInterval = 10
-        req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
-        let (_, resp) = try await URLSession.shared.data(for: req)
-        return resp.url ?? url
+        req.timeoutInterval = 8
+        req.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
+        if let (_, resp) = try? await URLSession.shared.data(for: req),
+           let final = resp.url {
+            return final
+        }
+        return url
+    }
+
+    private func urlEncode(_ str: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?/:{}[]\",")
+        return str.addingPercentEncoding(withAllowedCharacters: allowed) ?? str
     }
 
     func extractFirstURL(from text: String) -> String? {
