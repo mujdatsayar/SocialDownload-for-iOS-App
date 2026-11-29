@@ -40,6 +40,23 @@ final class DownloaderService {
         }
 
         let base = SharedConfig.serverBaseURL
+        // Fast 4-second reachability check so UI never spins for 180s when server/firewall is unreachable
+        guard let healthURL = URL(string: "\(base)/api/health") else {
+            throw DownloaderError.invalidServerURL
+        }
+        var healthReq = URLRequest(url: healthURL)
+        healthReq.timeoutInterval = 4
+        do {
+            let (_, healthResp) = try await URLSession.shared.data(for: healthReq)
+            guard let http = healthResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw DownloaderError.serverError("Sunucu yanıt vermiyor (\(base)).")
+            }
+        } catch let err as DownloaderError {
+            throw err
+        } catch {
+            throw DownloaderError.serverError("Sunucuya ulaşılamadı (\(base)). PC'de sunucunun açık ve aynı Wi-Fi'da olduğundan emin olun.")
+        }
+
         guard var components = URLComponents(string: "\(base)/api/download") else {
             throw DownloaderError.invalidServerURL
         }

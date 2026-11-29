@@ -3,7 +3,7 @@ import Foundation
 enum SharedConfig {
     static let appGroupID = "group.com.socialdownload.shared"
     static let serverURLKey = "server_base_url"
-    static let defaultServerURL = "http://192.168.1.100:8000"
+    static let defaultServerURL = "http://192.168.1.2:8000"
 
     static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: appGroupID) ?? .standard
